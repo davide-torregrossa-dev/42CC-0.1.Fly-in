@@ -1,5 +1,7 @@
 from enum import Enum
 
+
+#max drones, max_link_capacity, zone=restricted, zone=priority
 class NodeType(Enum):
     DEF = "hub"
     START = "start_hub"
