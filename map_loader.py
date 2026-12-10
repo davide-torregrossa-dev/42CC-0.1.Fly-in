@@ -172,13 +172,18 @@ class level:
 
     def get_height(): ...
 
+    def show(self):
+        print(f"Numero di droni: {len(self.drones)}")
+        print(f"Numero di nodi: {len(self.nodes)}")
+        for node in self.nodes:
+                print("\t", end="")
+                node.show()
+
 
 if __name__ == "__main__":
     # Esempio: crea un livello da un file map
     level_obj = level(
         "maps/easy/03_basic_capacity.txt"
     )
-    print(f"Numero di nodi: {len(level_obj.nodes)}")
-
-    for node in level_obj.nodes:
-        node.show()
+    level_obj.show()
+    
