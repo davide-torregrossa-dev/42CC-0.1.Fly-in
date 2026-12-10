@@ -1,6 +1,7 @@
 from enum import Enum
 from typing import Callable
 
+
 class NodeType(str, Enum):
     DEF = "hub"
     START = "start_hub"
@@ -17,7 +18,7 @@ class Color(Enum):
 # zone=restricted
 # zone=priority
 
-#NODE_EXTRA_PARAMS_KEYWORDS = ["color", "max_drones", "zone"]
+# NODE_EXTRA_PARAMS_KEYWORDS = ["color", "max_drones", "zone"]
 
 
 class Node:
@@ -56,14 +57,18 @@ class Drone:
 
 
 class level:
-    
+
     def __init__(self, file):
         self.nodes: list[Node] = []
         self.drones: list[Drone] = []
         self.connections: list[str] = []
-        self.node_extraparam_converters_scripts : dict(str, Callable) = {}
-        self.node_extraparam_converters_scripts["color"] = self._conv_str_to_color
-        self.node_extraparam_converters_scripts["max_drones"] = self._conv_str_to_maxdrones
+        self.node_extraparam_converters_scripts: dict[str, Callable] = {}
+        self.node_extraparam_converters_scripts["color"] = (
+            self._conv_str_to_color
+        )
+        self.node_extraparam_converters_scripts["max_drones"] = (
+            self._conv_str_to_maxdrones
+        )
 
         with open(file, "r") as f:
             lines = f.readlines()
@@ -71,7 +76,7 @@ class level:
             line = line.strip()
             if line.startswith("#") or not line:
                 continue
-            
+
             mandatory_params_str, sep, extra = line.partition("[")
             extra_params_str = f"{sep}{extra}" if sep else ""
             mandatory_params = mandatory_params_str.split()
@@ -89,7 +94,9 @@ class level:
                             for i in range(num_drones)
                         ]
                     except ValueError:
-                        print(f"Invalid number of drones: {mandatory_params[1]}")
+                        print(
+                            f"Invalid number of drones: {mandatory_params[1]}"
+                        )
                         exit()
                 case "hub" | "start_hub" | "end_hub":
                     if len(mandatory_params) != 4:
@@ -105,14 +112,14 @@ class level:
                         if extra_params_str[-1] != "]":
                             print(f"Unclosed square bracket in {name}")
                             exit()
-                        extra_params_dict = self._node_extra_params_str_to_dict(
-                            extra_params_str
+                        extra_params_dict = (
+                            self._node_extra_params_str_to_dict(
+                                extra_params_str
+                            )
                         )
                     color = extra_params_dict["color"]
                     max_drones = extra_params_dict["max_drones"]
-                    node = Node(
-                        name, x, y, color, zonetype, max_drones
-                    )
+                    node = Node(name, x, y, color, zonetype, max_drones)
                     self.nodes.append(node)
                 case "connection":
                     self.connections.append(name.split("-"))
@@ -131,28 +138,27 @@ class level:
             x = int(rawx)
             y = int(rawy)
         except ValueError as e:
-            print(f"{e}. Invalid coords for {name} zone")
+            print(f"{e}. Invalid coords for {(rawx, rawy)} zone")
             exit()
-        return(x,y)
+        return (x, y)
 
     def _conv_str_to_color(self, string):
-        out : str
+        out: str
         try:
             out = Color(string)
         except ValueError:
-            print(f"Color {value} does not exist.")
+            print(f"Color {string} does not exist.")
             exit()
         return out
 
     def _conv_str_to_maxdrones(self, string):
-        out : str
+        out: str
         try:
             out = int(string)
         except ValueError:
-            print(f"Cannot convert {num_drones} to int.")
+            print(f"Cannot convert {string} to int.")
             exit()
         return out
-
 
     def _node_extra_params_str_to_dict(self, eps: str):
         eps = eps[1:-1].split()
@@ -163,11 +169,13 @@ class level:
         for e in eps:
             key, value = e.split("=")
             try:
-                out[key] = self.node_extraparam_converters_scripts[key](value)
+                out[key] = self.node_extraparam_converters_scripts[key](
+                    value
+                )
             except KeyError as e:
                 print(f"{key} is not a valid extra parameter")
         return out
-    
+
     def get_width(): ...
 
     def get_height(): ...
@@ -176,14 +184,11 @@ class level:
         print(f"Numero di droni: {len(self.drones)}")
         print(f"Numero di nodi: {len(self.nodes)}")
         for node in self.nodes:
-                print("\t", end="")
-                node.show()
+            print("\t", end="")
+            node.show()
 
 
 if __name__ == "__main__":
     # Esempio: crea un livello da un file map
-    level_obj = level(
-        "maps/easy/03_basic_capacity.txt"
-    )
+    level_obj = level("maps/easy/03_basic_capacity.txt")
     level_obj.show()
-    
