@@ -1,4 +1,5 @@
 from constants import NodeType, Color, NodeBehaviour
+from drone import Drone
 
 
 class Node:
@@ -20,9 +21,14 @@ class Node:
         self.max_drones = max_drones
         self.behaviour = behaviour
         self.nodes = []
+        self.drones : list(Drone) = []
+
+    def get_drones_amt(self):
+        return len(self.drones)
+
     def show(self):
         print(
-            f"Nome: {self.name}, X: {self.x}, Y: {self.y}, "
-            f"Colore: {self.color}, Tipo: {self.type}, "
-            f"max_droni: {self.max_drones}, Comportamento: {self.behaviour}"
+            f"Name: {self.name}, X: {self.x}, Y: {self.y}, "
+            f"Color: {self.color}, Type: {self.type}, "
+            f"drones: {self.get_drones_amt()}/{self.max_drones}, Behavior: {self.behaviour}"
         )

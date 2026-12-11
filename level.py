@@ -97,6 +97,8 @@ class Level:
                         max_drones = extra_params_dict["max_drones"],
                         behaviour = extra_params_dict["zone"]
                     )
+                    if node.type == NodeType.START:
+                        node.drones = self.drones
                     self.nodes.append(node)
 
                     node_amt_by_type[nodetype] += 1
@@ -134,7 +136,7 @@ class Level:
             
             if max_drones <= 0:
                 sys.exit(f"Invalid node max_capacity in {link_data[0]}-{link_data[1]}")
-                
+            
             self.links[i] = Link(a, b, max_drones)
 
         if len(self.nodes) <= 1:
@@ -167,9 +169,17 @@ class Level:
 
         return out
 
-    def get_width(self): ...
+    def get_width(self) -> int:
+      if not self.nodes:
+        return 0
+      xs = [node.x for node in self.nodes]
+      return max(xs) - min(xs)
 
-    def get_height(self): ...
+    def get_height(self) -> int:
+      if not self.nodes:
+        return 0
+      ys = [node.y for node in self.nodes]
+      return max(ys) - min(ys)
 
     def show(self):
         print(f"Numero di droni: {len(self.drones)}")
