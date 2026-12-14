@@ -1,5 +1,19 @@
-from constants import NodeType, Color, NodeBehaviour
+from colors import Color
 from drone import Drone
+from enum import Enum
+
+
+class NodeType(Enum):
+    DEF = "hub"
+    START = "start_hub"
+    GOAL = "end_hub"
+
+
+class NodeBehaviour(Enum):
+    NORMAL = "normal"
+    RESTRICTED = "restricted"
+    PRIORITY = "priority"
+    BLOCKED = "blocked"
 
 
 class Node:
@@ -8,7 +22,7 @@ class Node:
         name: str,
         x: int,
         y: int,
-        color: Color | None,
+        color: Color,
         type: NodeType,
         max_drones: int | float,
         behaviour: NodeBehaviour,
@@ -20,8 +34,7 @@ class Node:
         self.type = type
         self.max_drones = max_drones
         self.behaviour = behaviour
-        self.nodes = []
-        self.drones : list(Drone) = []
+        self.drones: list[Drone] = []
 
     def get_drones_amt(self):
         return len(self.drones)
@@ -29,6 +42,7 @@ class Node:
     def show(self):
         print(
             f"Name: {self.name}, X: {self.x}, Y: {self.y}, "
-            f"Color: {self.color}, Type: {self.type}, "
+            f"Color: {self.color.name}({self.color.r},{self.color.g},{self.color.b}), "
+            f"Type: {self.type}, "
             f"drones: {self.get_drones_amt()}/{self.max_drones}, Behavior: {self.behaviour}"
         )
