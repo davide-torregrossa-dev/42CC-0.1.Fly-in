@@ -1,210 +1,283 @@
-import sys
+"""Map file parsing and level data."""
 from math import inf
-from typing import Callable
-from node import NodeType, NodeBehaviour
+from typing import Callable, cast
+
+from colors import Color, get_rgbcolor
 from drone import Drone
+from errors import ParseError
 from link import Link
-from node import Node
-from colors import get_rgbcolor
+from node import Node, NodeBehaviour, NodeType
 from string_converters import (
-    conv_str_to_coordstuple,
     conv_str_to_color,
+    conv_str_to_coordstuple,
+    conv_str_to_max_link_cap,
     conv_str_to_maxdrones,
     conv_str_to_nodebehaviour,
-    conv_str_to_max_link_cap,  # usare?
 )
+
+Converter = Callable[[str, str], object]
 
 
 class Level:
-    def __init__(self, file):
+    """The parsed map: zones, connections and drones.
+
+    Attributes:
+        nodes: All the zones.
+        links: All the connections.
+        drones: All the drones, placed in the start zone.
+        start: The start zone.
+        end: The end zone.
+    """
+
+    def __init__(self, file: str) -> None:
+        """Parse a map file.
+
+        Args:
+            file: Path of the map file.
+
+        Raises:
+            OSError: If the file cannot be read.
+            ParseError: If the map is invalid (message includes the line).
+        """
         self.nodes: list[Node] = []
         self.drones: list[Drone] = []
-        self.links: list[str] = []
-        self.node_extraparam_converters_scripts: dict[str, Callable] = {
+        self.links: list[Link] = []
+        self.node_extraparam_converters_scripts: dict[str, Converter] = {
             "color": conv_str_to_color,
             "max_drones": conv_str_to_maxdrones,
             "zone": conv_str_to_nodebehaviour,
         }
-        self.link_extraparam_converters_scripts: dict[str, Callable] = {
-            "max_link_capacity": conv_str_to_max_link_cap
+        self.link_extraparam_converters_scripts: dict[str, Converter] = {
+            "max_link_capacity": conv_str_to_max_link_cap,
         }
+        self._nodes_by_name: dict[str, Node] = {}
+        self._nodes_by_coords: dict[tuple[int, int], str] = {}
+        self._seen_links: set[frozenset[str]] = set()
+        self._start: Node | None = None
+        self._end: Node | None = None
 
-        node_amt_by_type: dict[NodeType, int] = {t: 0 for t in NodeType}
-        nodes_by_coords: dict[tuple[int, int], str] = {}
-        nodes_by_name: dict[str, Node] = {}
-
-        with open(file, "r") as f:
+        with open(file, "r", encoding="utf-8") as f:
             lines = f.readlines()
-        for line in lines:
-            line = line.strip()
-            if line.startswith("#") or not line:
+
+        is_first = True
+        for line_no, raw_line in enumerate(lines, start=1):
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
                 continue
-
-            mandatory_params_str, sep, extra = line.partition("[")
-            extra_params_str = f"{sep}{extra}" if sep else ""
-            mandatory_params = mandatory_params_str.split()
-            element_type = mandatory_params[0].replace(":", "")
-
-            match element_type:
-                case "nb_drones":
-                    if len(mandatory_params) != 2:
-                        sys.exit(
-                            f"{element_type} parameters amount must be 2."
-                        )
-                    try:
-                        num_drones = int(mandatory_params[1])
-                        self.drones = [
-                            Drone(f"drone_{i}", 0, 0)
-                            for i in range(num_drones)
-                        ]
-                    except ValueError:
-                        sys.exit(
-                            f"Invalid number of drones: {mandatory_params[1]}"
-                        )
-                    if num_drones <= 0:
-                        sys.exit(
-                            f"Aborting. {element_type} num_drones <= 0"
-                        )
-
-                case "hub" | "start_hub" | "end_hub":
-                    # Controllo numero params mandatory
-                    params_amt = len(mandatory_params)
-                    if params_amt != 4:
-                        sys.exit(
-                            f"{element_type if params_amt == 1 else mandatory_params[1]} "
-                            "parameters amount must be 4."
-                        )
-
-                    # Tipo, nome e coordinate
-                    nodetype = NodeType(element_type)
-                    name = mandatory_params[1]
-                    x, y = conv_str_to_coordstuple(
-                        mandatory_params[2], mandatory_params[3], name
-                    )
-
-                    # Controllo duplicati
-                    if name in nodes_by_name:
-                        sys.exit(f"Duplicate node name: {name}")
-                    if (x, y) in nodes_by_coords:
-                        sys.exit(
-                            f"{name} node: coordinates {(x, y)} already used by "
-                            f"{nodes_by_coords[(x, y)]}"
-                        )
-
-                    # controllo e dispatch dei parametri extra
-                    if extra_params_str:
-                        if extra_params_str[-1] != "]":
-                            sys.exit(f"Unclosed square bracket in {name}")
-                    extra_params_dict = (
-                        self._node_extra_params_str_to_dict(
-                            extra_params_str, name
-                        )
-                    )
-
-                    # crea nodo e aggiorna variabili per edge cases
-                    node = Node(
-                        name=name,
-                        x=x,
-                        y=y,
-                        color=extra_params_dict["color"],
-                        type=nodetype,
-                        max_drones=(
-                            extra_params_dict["max_drones"]
-                            if nodetype
-                            not in (NodeType.START, NodeType.GOAL)
-                            else inf
-                        ),
-                        behaviour=extra_params_dict["zone"],
-                    )
-                    if node.type == NodeType.START:
-                        node.drones = self.drones
-
-                    self.nodes.append(node)
-
-                    node_amt_by_type[nodetype] += 1
-                    nodes_by_name[name] = node
-                    nodes_by_coords[(x, y)] = name
-                case "connection":
-                    if len(mandatory_params) > 2:
-                        sys.exit(f"Invalid link {mandatory_params[1]}.")
-                    a, b = mandatory_params[1].split("-")
-                    max_drones = 1
-                    if extra_params_str:
-                        if extra_params_str[-1] != "]":
-                            sys.exit(f"Unclosed square bracket in {a}-{b}")
-                        if len(extra_params_str[1:-1].split("=")) != 2:
-                            sys.exit(
-                                f"Invalid link {mandatory_params[1]}."
-                            )
-                        _, max_drones = extra_params_str[1:-1].split("=")
-                    self.links.append((a, b, max_drones))
-                case _:
-                    sys.exit(f"Invalid element_type: {element_type}")
-
-        for i, link_data in enumerate(self.links):
             try:
-                a = nodes_by_name[link_data[0]]
-                b = nodes_by_name[link_data[1]]
-            except KeyError:
-                sys.exit(f"Invalid node in {link_data[0]}-{link_data[1]}")
+                self._parse_line(line, is_first)
+            except ValueError as err:
+                raise ParseError(str(err), line_no) from None
+            is_first = False
 
-            max_drones = link_data[2]
-            if max_drones != 1:
-                try:
-                    max_drones = int(max_drones)
-                except ValueError:
-                    sys.exit(f"Cannot convert {max_drones} to int.")
+        if is_first:
+            raise ParseError("empty file: nb_drones is missing")
+        if self._start is None:
+            raise ParseError("missing start_hub")
+        if self._end is None:
+            raise ParseError("missing end_hub")
 
-            if max_drones <= 0:
-                sys.exit(
-                    f"Invalid node max_capacity in {link_data[0]}-{link_data[1]}"
-                )
-
-            self.links[i] = Link(a, b, max_drones)
-
-        if len(self.nodes) <= 1:
-            sys.exit("Aborting. Two nodes required at least.")
-        if node_amt_by_type[NodeType.START] != 1:
-            sys.exit("Aborting. Wrong number of start nodes.")
-        if node_amt_by_type[NodeType.GOAL] != 1:
-            sys.exit("Aborting. Wrong number of goal nodes.")
+        self.start: Node = self._start
+        self.end: Node = self._end
+        self.start.drones = list(self.drones)
+        for drone in self.drones:
+            drone.position = self.start
 
         self.nodes.sort(key=lambda n: n.x)
 
-    def _node_extra_params_str_to_dict(self, eps: str, nodename):
-        out: dict[str, object] = {
-            "color": get_rgbcolor("gray"),
-            "max_drones": 1,
-            "zone": NodeBehaviour.NORMAL,
-        }
+    def _parse_line(self, line: str, is_first: bool) -> None:
+        """Parse one non-empty, non-comment line."""
+        head, sep, tail = line.partition("[")
+        metadata = f"{sep}{tail}"
+        tokens = head.split()
+        if not tokens:
+            raise ValueError("missing element type")
+        keyword = tokens[0]
+        if not keyword.endswith(":"):
+            raise ValueError(f"'{keyword}' must end with ':'")
+        element_type = keyword[:-1]
+        args = tokens[1:]
 
-        if not eps:
-            return out
+        if is_first and element_type != "nb_drones":
+            raise ValueError("the first line must define nb_drones")
 
-        for e in eps[1:-1].split():
-            key, value = e.split("=")
-            try:
-                out[key] = self.node_extraparam_converters_scripts[key](
-                    value, nodename
+        match element_type:
+            case "nb_drones":
+                self._parse_nb_drones(args, metadata, is_first)
+            case "hub" | "start_hub" | "end_hub":
+                self._parse_node(NodeType(element_type), args, metadata)
+            case "connection":
+                self._parse_connection(args, metadata)
+            case _:
+                raise ValueError(f"invalid element type '{element_type}'")
+
+    def _parse_nb_drones(
+        self, args: list[str], metadata: str, is_first: bool
+    ) -> None:
+        """Parse 'nb_drones: <positive_integer>' and create the drones."""
+        if not is_first:
+            raise ValueError("nb_drones defined more than once")
+        if len(args) != 1 or metadata:
+            raise ValueError("expected 'nb_drones: <positive_integer>'")
+        try:
+            amount = int(args[0])
+        except ValueError:
+            raise ValueError(f"invalid number of drones: {args[0]}") from None
+        if amount <= 0:
+            raise ValueError("nb_drones must be positive")
+        self.drones = [Drone(i) for i in range(1, amount + 1)]
+
+    def _parse_node(
+        self, hub_type: NodeType, args: list[str], metadata: str
+    ) -> None:
+        """Parse a hub, start_hub or end_hub line and create the node."""
+        keyword = hub_type.value
+        if len(args) != 3:
+            raise ValueError(f"expected '{keyword}: <name> <x> <y> [...]'")
+        name, raw_x, raw_y = args
+        if "-" in name:
+            raise ValueError(f"zone name '{name}' cannot contain dashes")
+        if name in self._nodes_by_name:
+            raise ValueError(f"duplicate zone name: {name}")
+        if hub_type == NodeType.START and self._start is not None:
+            raise ValueError("only one start_hub is allowed")
+        if hub_type == NodeType.GOAL and self._end is not None:
+            raise ValueError("only one end_hub is allowed")
+
+        x, y = conv_str_to_coordstuple(raw_x, raw_y, name)
+        if (x, y) in self._nodes_by_coords:
+            raise ValueError(
+                f"{name} node: coordinates {(x, y)} already used by "
+                f"{self._nodes_by_coords[(x, y)]}"
+            )
+
+        # max_drones is ignored (not even validated) on start and end.
+        unlimited = hub_type in (NodeType.START, NodeType.GOAL)
+        params = self._parse_metadata(
+            metadata,
+            name,
+            self.node_extraparam_converters_scripts,
+            {
+                "color": get_rgbcolor("gray"),
+                "max_drones": 1,
+                "zone": NodeBehaviour.NORMAL,
+            },
+            ignored={"max_drones"} if unlimited else set(),
+        )
+
+        node = Node(
+            name=name,
+            x=x,
+            y=y,
+            color=cast(Color, params["color"]),
+            hub_type=hub_type,
+            max_drones=inf if unlimited else cast(int, params["max_drones"]),
+            behaviour=cast(NodeBehaviour, params["zone"]),
+        )
+        self.nodes.append(node)
+        self._nodes_by_name[name] = node
+        self._nodes_by_coords[(x, y)] = name
+        if hub_type == NodeType.START:
+            self._start = node
+        elif hub_type == NodeType.GOAL:
+            self._end = node
+
+    def _parse_connection(self, args: list[str], metadata: str) -> None:
+        """Parse a connection line and create the link."""
+        if len(args) != 1:
+            raise ValueError("expected 'connection: <zone1>-<zone2> [...]'")
+        linkname = args[0]
+        parts = linkname.split("-")
+        if len(parts) != 2 or not all(parts):
+            raise ValueError(
+                f"invalid connection '{linkname}': expected <zone1>-<zone2>"
+            )
+        a_name, b_name = parts
+        for zone in parts:
+            if zone not in self._nodes_by_name:
+                raise ValueError(
+                    f"connection {linkname}: zone '{zone}' is not defined "
+                    "(zones must be defined before their connections)"
                 )
-            except KeyError:
-                print(f"{key} is not a valid extra parameter")
+        if a_name == b_name:
+            raise ValueError(f"connection {linkname}: links a zone to itself")
+        key = frozenset(parts)
+        if key in self._seen_links:
+            raise ValueError(f"duplicate connection: {linkname}")
 
+        params = self._parse_metadata(
+            metadata,
+            linkname,
+            self.link_extraparam_converters_scripts,
+            {"max_link_capacity": 1},
+        )
+
+        a = self._nodes_by_name[a_name]
+        b = self._nodes_by_name[b_name]
+        link = Link(a, b, cast(int, params["max_link_capacity"]))
+        a.links.append(link)
+        b.links.append(link)
+        self.links.append(link)
+        self._seen_links.add(key)
+
+    @staticmethod
+    def _parse_metadata(
+        raw: str,
+        owner: str,
+        converters: dict[str, Converter],
+        defaults: dict[str, object],
+        ignored: set[str] | None = None,
+    ) -> dict[str, object]:
+        """Parse a '[key=value key=value]' block.
+
+        Args:
+            raw: The bracketed block, or an empty string.
+            owner: Zone or connection name, used in error messages.
+            converters: Converter to use for each allowed key.
+            defaults: Values returned for the keys that are not present.
+            ignored: Allowed keys whose value is not converted.
+
+        Raises:
+            ValueError: If the block is malformed or a value is invalid.
+        """
+        out = dict(defaults)
+        if not raw:
+            return out
+        if not raw.endswith("]"):
+            raise ValueError(f"{owner}: unclosed square bracket")
+        inner = raw[1:-1]
+        if "[" in inner or "]" in inner:
+            raise ValueError(f"{owner}: invalid metadata block '{raw}'")
+        for token in inner.split():
+            key, sep, value = token.partition("=")
+            if not sep or not key:
+                raise ValueError(
+                    f"{owner}: invalid metadata '{token}', "
+                    "expected key=value"
+                )
+            if key not in converters:
+                raise ValueError(f"{owner}: unknown metadata key '{key}'")
+            if ignored and key in ignored:
+                continue
+            out[key] = converters[key](value, owner)
         return out
 
     def get_width(self) -> int:
+        """Return the horizontal extent of the map."""
         if not self.nodes:
             return 0
         xs = [node.x for node in self.nodes]
         return max(xs) - min(xs)
 
     def get_height(self) -> int:
+        """Return the vertical extent of the map."""
         if not self.nodes:
             return 0
         ys = [node.y for node in self.nodes]
         return max(ys) - min(ys)
 
-    def show(self):
+    def show(self) -> None:
+        """Print a textual summary of the level."""
         print(f"Numero di droni: {len(self.drones)}")
         print(f"Numero di nodi: {len(self.nodes)}")
         for node in self.nodes:
