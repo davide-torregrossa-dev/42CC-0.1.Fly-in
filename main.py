@@ -1,17 +1,16 @@
-"""Entry point: parse a map and print a summary."""
 import sys
 
 from errors import ParseError
-from level import Level
-
-DEFAULT_MAP = "maps/medium/02_circular_loop.txt"
-
+from parser import Parser
 
 def main() -> int:
-    """Load the map given on the command line and show it."""
-    path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_MAP
+    if len(sys.argv) == 2:
+        map_path = sys.argv[1] 
+    else:
+        sys.exit("Error: please provide a map file.")
+    
     try:
-        level = Level(path)
+        level = Parser(map_path).parse()
     except (OSError, ParseError) as err:
         print(f"Error: {err}", file=sys.stderr)
         return 1
