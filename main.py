@@ -1,15 +1,22 @@
+import math
 import sys
 from typing import Any
 from errors import ParseError
+from link import Link
 from parser import Parser
 from random import randint
 from GFX import (
     visual,
     SpriteContainer,
+    DroneSpriteContainer,
 )
 
 WINDOW_W = 1920
 WINDOW_H = 1080 - 48
+NODE_SPR_SIZE = 72
+DRONE_SPR_SIZE = 72
+LINK_CRUMB_GAP = 28  # px tra i centri di due pallini consecutivi
+LINK_CRUMB_MARGIN = NODE_SPR_SIZE  # spazio libero attorno al nodo
 
 
 def on_key(keycode: int, params: dict[str, Any]) -> None:
@@ -19,27 +26,51 @@ def on_key(keycode: int, params: dict[str, Any]) -> None:
 
 
 def on_loop(params: dict[str, Any]) -> None:
+    visual.mlx.mlx_clear_window(visual.mlx_ptr, visual.win)
+
     nodes = params["spritecontainers"]["nodes"]
     drones = params["spritecontainers"]["drones"]
+    #linkcrumbs = params["spritecontainers"]["linkcrumbs"]
+
+
+    #for crumb in linkcrumbs:
+    #    crumb.draw()
 
     for node in nodes:
         node.update_frame_index()
         node.draw()
 
     for drone in drones:
-        drone.update_frame_index()
+        drone.update()  # animazione + ronzio attorno a (rawx, rawy)
         drone.draw()
-
-    # Disegna linee connessioni nodi
-    ...
 
 
 def on_close(_: Any) -> None:
     visual.mlx.mlx_loop_exit(visual.mlx_ptr)
 
 
-NODE_SPR_SIZE = 72
-DRONE_SPR_SIZE = 72
+def spawn_link_crumbs(link: Link) -> list[SpriteContainer]:
+    """Crea i pallini lungo il link, da nodo a nodo, equidistanziati.
+
+    I pallini stanno tra i bordi dei due nodi (margine MARGIN dal
+    centro di ciascuno) e la distanza tra due pallini e' ~GAP.
+    """
+    a = link.a.spritecontainer
+    b = link.b.spritecontainer
+    dx = b.x - a.x
+    dy = b.y - a.y
+    dist = math.hypot(dx, dy)
+    usable = dist - 2 * LINK_CRUMB_MARGIN
+    if usable <= 0:
+        return []
+    n = max(1, round(usable / LINK_CRUMB_GAP))
+    crumbs: list[SpriteContainer] = []
+    for i in range(n):
+        t = (LINK_CRUMB_MARGIN + usable * (i + 0.5) / n) / dist
+        crumbs.append(
+            SpriteContainer("linkcrumb", a.x + dx * t, a.y + dy * t, 0)
+        )
+    return crumbs
 
 
 def main() -> int:
@@ -80,6 +111,10 @@ def main() -> int:
         ],
     )
 
+    #visual.load_spriteset(
+    #    "linkcrumb", ["sprites/spr_link_crumb/spr_link_crumb_4x_0.png"]
+    #)
+
     mlx_params: dict[str, Any] = {}
     mlx_params["spritecontainers"] = {}
 
@@ -97,12 +132,20 @@ def main() -> int:
 
     for node in level.nodes:
         maxabsoffset = 30
-        x = int(x0 + (node.x - min_x) * hgap) - NODE_SPR_SIZE // 2
-        y = int(y0 + (node.y - min_y) * vgap) - NODE_SPR_SIZE // 2
+        x = int(x0 + (node.x - min_x) * hgap)
+        y = int(y0 + (node.y - min_y) * vgap)
         node.spritecontainer = SpriteContainer("node", x, y, 4)
         mlx_params["spritecontainers"]["nodes"].append(
             node.spritecontainer
         )
+
+    """
+    # Crea i pallini (linkcrumbs) lungo i link
+    mlx_params["spritecontainers"]["linkcrumbs"] = []
+    for link in level.links:
+        link.crumbs = spawn_link_crumbs(link)
+        mlx_params["spritecontainers"]["linkcrumbs"].extend(link.crumbs)
+    """
 
     # Crea gli sprite dei droni
     mlx_params["spritecontainers"]["drones"] = []
@@ -111,7 +154,7 @@ def main() -> int:
         xoff = randint(-maxabsoffset, maxabsoffset)
         x = level.start.spritecontainer.x + xoff
         y = level.start.spritecontainer.y + yoff
-        drone.spritecontainer = SpriteContainer("drone", x, y, 10)
+        drone.spritecontainer = DroneSpriteContainer("drone", x, y, 20)
         mlx_params["spritecontainers"]["drones"].append(
             drone.spritecontainer
         )

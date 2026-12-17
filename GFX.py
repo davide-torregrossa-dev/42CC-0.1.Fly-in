@@ -1,5 +1,7 @@
 """MiniLibX drawing helpers: sprites, image surfaces, blits."""
 
+import math
+import random
 import time
 from typing import Any
 
@@ -98,15 +100,23 @@ visual = Visual()
 
 
 class SpriteContainer:
+    """Sprite animato. (x, y) e' il CENTRO dello sprite."""
 
-    def __init__(self, key: str, x: int, y: int, fps: float = 6.0) -> None:
+    def __init__(
+        self, key: str, x: float, y: float, fps: float = 6.0
+    ) -> None:
         self.frames = visual.spritesets[key]
-        self.x = x
-        self.y = y
+        self.x: float = float(x)
+        self.y: float = float(y)
         self.frame_index = 0.0
         self.fps = fps
         self.last_time: float | None = None
+        self.dt = 0.0
         self.key = key
+
+    def update(self) -> None:
+        """Aggiorna lo stato (una volta per frame)."""
+        self.update_frame_index()
 
     def set_sprite(
         self, key: str, fps: float = 6.0, frame_index: float = 0
@@ -123,9 +133,11 @@ class SpriteContainer:
         now = time.perf_counter()
         if not self.last_time:
             self.last_time = now
+            self.dt = 0.0
             return
         delta_time = now - self.last_time
         self.last_time = now
+        self.dt = delta_time
 
         delta_time = min(delta_time, 0.25)
 
@@ -144,14 +156,100 @@ class SpriteContainer:
         self.fps = 0
 
     def draw(self) -> None:
-        img = self.frames[self.get_current_frame()][0]
+        """Disegna lo sprite con (x, y) al CENTRO del frame."""
+        img, w, h = self.frames[self.get_current_frame()]
         visual.mlx.mlx_put_image_to_window(
             visual.mlx_ptr,
             visual.win,
             img,
-            self.x + visual.offset_x,
-            self.y + visual.offset_y,
+            round(self.x - w / 2) + visual.offset_x,
+            round(self.y - h / 2) + visual.offset_y,
         )
+
+
+class DroneSpriteContainer(SpriteContainer):
+    """Sprite che orbita morbidamente attorno a (rawx, rawy).
+
+    rawx, rawy sono le coordinate schermo del "nucleo". Un punto
+    attrattore percorre una traiettoria lenta e ondulata (una sinusoide
+    per asse, frequenze e fasi casuali) attorno al nucleo; x,y lo
+    inseguono con una molla morbida, quindi ritardano, scavalcano e
+    tornano: come un elettrone attorno al nucleo.
+    """
+
+    def __init__(
+        self,
+        key: str,
+        x: float,
+        y: float,
+        fps: float = 6.0,
+        stiffness: float = 12.0,
+        damping: float = 2.5,
+        radius: float = 50.0,
+        orbit_speed: float = 1.0,
+        max_speed: float = 500.0,
+    ) -> None:
+        super().__init__(key, x, y, fps)
+        self.rawx: float = float(x)
+        self.rawy: float = float(y)
+        self.vx: float = 0.0
+        self.vy: float = 0.0
+        self.stiffness = stiffness  # forza della spinta verso l'attrattore
+        self.damping = damping  # basso = piu' overshoot
+        self.radius = radius  # ampiezza dell'orbita (px)
+        self.orbit_speed = orbit_speed  # moltiplicatore velocita' orbita
+        self.max_speed = max_speed  # tetto alla velocita' (px/s)
+        # Frequenze (rad/s) e fasi diverse per asse e per drone.
+        self._wx = random.uniform(1.3, 2.1)
+        self._wy = random.uniform(1.3, 2.1)
+        self._px = random.uniform(0, math.tau)
+        self._py = random.uniform(0, math.tau)
+        self._ax = random.uniform(0.7, 1.0)  # ellisse, non cerchio
+        self._ay = random.uniform(0.7, 1.0)
+        self._t = random.uniform(0, 100)
+
+    def set_target(self, rawx: float, rawy: float) -> None:
+        """Imposta il nucleo attorno a cui orbitare (coord schermo)."""
+        self.rawx = float(rawx)
+        self.rawy = float(rawy)
+
+    def snap_to_target(self) -> None:
+        """Teletrasporta lo sprite sul nucleo e azzera la velocita'."""
+        self.x, self.y = self.rawx, self.rawy
+        self.vx = self.vy = 0.0
+
+    def update(self) -> None:
+        """Aggiorna animazione e movimento (una volta per frame)."""
+        self.update_frame_index()
+        self.update_motion()
+
+    def update_motion(self) -> None:
+        """Molla verso un attrattore che orbita attorno a (rawx, rawy)."""
+        dt = min(self.dt, 0.05)  # dt piccolo = integrazione stabile
+        if dt <= 0:
+            return
+        self._t += dt * self.orbit_speed
+
+        tx = self.rawx + self.radius * self._ax * math.sin(
+            self._wx * self._t + self._px
+        )
+        ty = self.rawy + self.radius * self._ay * math.sin(
+            self._wy * self._t + self._py
+        )
+
+        ax = (tx - self.x) * self.stiffness - self.vx * self.damping
+        ay = (ty - self.y) * self.stiffness - self.vy * self.damping
+        self.vx += ax * dt
+        self.vy += ay * dt
+
+        speed = math.hypot(self.vx, self.vy)
+        if speed > self.max_speed:
+            k = self.max_speed / speed
+            self.vx *= k
+            self.vy *= k
+
+        self.x += self.vx * dt
+        self.y += self.vy * dt
 
 
 def _copy_rect(
