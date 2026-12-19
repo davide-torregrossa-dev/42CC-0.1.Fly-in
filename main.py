@@ -1,20 +1,28 @@
 import math
 import sys
 from typing import Any
+from colors import Color
 from errors import ParseError
 from link import Link
+from palette import PAIRS, light_dark
 from parser import Parser
 from random import randint
 from GFX import (
     visual,
     SpriteContainer,
     DroneSpriteContainer,
+    Blit,
+    BlitLayer,
 )
 
 WINDOW_W = 1920
 WINDOW_H = 1080 - 48
 NODE_SPR_SIZE = 72
 DRONE_SPR_SIZE = 72
+NODE_FPS = 1.5
+# Colori dell'occhio nello sprite del nodo (quelli da sostituire)
+NODE_LIGHT_COLOR = Color("node_light", 202, 21, 21)
+NODE_DARK_COLOR = Color("node_dark", 141, 8, 67)
 LINK_CRUMB_GAP = 28  # px tra i centri di due pallini consecutivi
 LINK_CRUMB_MARGIN = NODE_SPR_SIZE  # spazio libero attorno al nodo
 
@@ -26,20 +34,12 @@ def on_key(keycode: int, params: dict[str, Any]) -> None:
 
 
 def on_loop(params: dict[str, Any]) -> None:
-    visual.mlx.mlx_clear_window(visual.mlx_ptr, visual.win)
+    # Link + nodi: una sola immagine opaca a tutto schermo (niente clear)
+    background = params["background"]
+    background.update()
+    background.draw()
 
-    nodes = params["spritecontainers"]["nodes"]
     drones = params["spritecontainers"]["drones"]
-    #linkcrumbs = params["spritecontainers"]["linkcrumbs"]
-
-
-    #for crumb in linkcrumbs:
-    #    crumb.draw()
-
-    for node in nodes:
-        node.update_frame_index()
-        node.draw()
-
     for drone in drones:
         drone.update()  # animazione + ronzio attorno a (rawx, rawy)
         drone.draw()
@@ -103,6 +103,20 @@ def main() -> int:
         ],
     )
 
+    # Una variante dello sprite del nodo per ogni colore delle mappe:
+    # "node_<colore>" (es. node_coral, node_darkblue), con l'occhio
+    # ricolorato con la coppia (light, dark) della palette.
+    for variant in PAIRS:
+        light, dark = light_dark(variant)
+        visual.load_swapped_spriteset(
+            f"node_{variant}",
+            "node",
+            {
+                NODE_LIGHT_COLOR.to_tuple(): light.to_tuple(),
+                NODE_DARK_COLOR.to_tuple(): dark.to_tuple(),
+            },
+        )
+
     visual.load_spriteset(
         "drone",
         [
@@ -111,9 +125,9 @@ def main() -> int:
         ],
     )
 
-    #visual.load_spriteset(
-    #    "linkcrumb", ["sprites/spr_link_crumb/spr_link_crumb_4x_0.png"]
-    #)
+    visual.load_spriteset(
+        "linkcrumb", ["sprites/spr_link_crumb/spr_link_crumb_4x_0.png"]
+    )
 
     mlx_params: dict[str, Any] = {}
     mlx_params["spritecontainers"] = {}
@@ -131,30 +145,62 @@ def main() -> int:
     y0 = (WINDOW_H - level.get_height() * vgap) / 2
 
     for node in level.nodes:
-        maxabsoffset = 30
+        maxabsoffset = 5
         x = int(x0 + (node.x - min_x) * hgap)
         y = int(y0 + (node.y - min_y) * vgap)
-        node.spritecontainer = SpriteContainer("node", x, y, 4)
+        node.spritecontainer = SpriteContainer(
+            f"node_{node.color.name}",
+            x,
+            y,
+            NODE_FPS,
+        )
         mlx_params["spritecontainers"]["nodes"].append(
             node.spritecontainer
         )
 
-    """
     # Crea i pallini (linkcrumbs) lungo i link
     mlx_params["spritecontainers"]["linkcrumbs"] = []
     for link in level.links:
         link.crumbs = spawn_link_crumbs(link)
         mlx_params["spritecontainers"]["linkcrumbs"].extend(link.crumbs)
-    """
+
+    # Pre-rasterizza link + nodi: lo spriteset "scene" ha un Blit per ogni
+    # frame dell'animazione dei nodi (pallini sotto, nodi sopra).
+    crumbs = mlx_params["spritecontainers"]["linkcrumbs"]
+    nodes = mlx_params["spritecontainers"]["nodes"]
+    scene_frames: list[Blit] = []
+    for k in range(len(visual.spritesets["node"])):
+        layers: list[BlitLayer] = []
+        for crumb in crumbs:
+            layers.append(BlitLayer("linkcrumb", 0, crumb.x, crumb.y))
+        for node in nodes:
+            layers.append(BlitLayer(node.key, k, node.x, node.y))
+        scene_frames.append(Blit(visual.win_w, visual.win_h, layers))
+    visual.load_spriteset("scene", scene_frames)
+    mlx_params["background"] = SpriteContainer(
+        "scene", visual.win_w / 2, visual.win_h / 2, NODE_FPS
+    )
 
     # Crea gli sprite dei droni
     mlx_params["spritecontainers"]["drones"] = []
     for drone in level.drones:
         yoff = randint(-maxabsoffset, maxabsoffset)
         xoff = randint(-maxabsoffset, maxabsoffset)
-        x = level.start.spritecontainer.x + xoff
-        y = level.start.spritecontainer.y + yoff
-        drone.spritecontainer = DroneSpriteContainer("drone", x, y, 20)
+        x = (
+            level.start.spritecontainer.x
+            + NODE_SPR_SIZE // 2
+            - DRONE_SPR_SIZE // 2
+            - 8
+            + xoff
+        )
+        y = (
+            level.start.spritecontainer.y
+            + NODE_SPR_SIZE // 2
+            - DRONE_SPR_SIZE // 2
+            - 8
+            + yoff
+        )
+        drone.spritecontainer = DroneSpriteContainer("drone", x, y, 16)
         mlx_params["spritecontainers"]["drones"].append(
             drone.spritecontainer
         )

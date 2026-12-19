@@ -1,8 +1,10 @@
 """Map file parser."""
+
 from math import inf
 from typing import Callable, cast
 
-from colors import Color, get_rgbcolor
+from colors import Color
+from palette import get_color
 from drone import Drone
 from errors import ParseError
 from level import Level
@@ -120,7 +122,9 @@ class Parser:
         try:
             amount = int(args[0])
         except ValueError:
-            raise ValueError(f"invalid number of drones: {args[0]}") from None
+            raise ValueError(
+                f"invalid number of drones: {args[0]}"
+            ) from None
         if amount <= 0:
             raise ValueError("nb_drones must be positive")
         self._drones = [Drone(i) for i in range(1, amount + 1)]
@@ -156,7 +160,7 @@ class Parser:
             name,
             self.node_extraparam_converters_scripts,
             {
-                "color": get_rgbcolor("gray"),
+                "color": get_color("grey"),
                 "max_drones": 1,
                 "zone": NodeBehaviour.NORMAL,
             },
@@ -169,7 +173,9 @@ class Parser:
             y=y,
             color=cast(Color, params["color"]),
             hub_type=hub_type,
-            max_drones=inf if unlimited else cast(int, params["max_drones"]),
+            max_drones=(
+                inf if unlimited else cast(int, params["max_drones"])
+            ),
             behaviour=cast(NodeBehaviour, params["zone"]),
         )
         self._nodes.append(node)
@@ -183,7 +189,9 @@ class Parser:
     def _parse_connection(self, args: list[str], metadata: str) -> None:
         """Parse a connection line and create the link."""
         if len(args) != 1:
-            raise ValueError("expected 'connection: <zone1>-<zone2> [...]'")
+            raise ValueError(
+                "expected 'connection: <zone1>-<zone2> [...]'"
+            )
         linkname = args[0]
         parts = linkname.split("-")
         if len(parts) != 2 or not all(parts):
@@ -198,7 +206,9 @@ class Parser:
                     "(zones must be defined before their connections)"
                 )
         if a_name == b_name:
-            raise ValueError(f"connection {linkname}: links a zone to itself")
+            raise ValueError(
+                f"connection {linkname}: links a zone to itself"
+            )
         key = frozenset(parts)
         if key in self._seen_links:
             raise ValueError(f"duplicate connection: {linkname}")
@@ -277,10 +287,10 @@ class Parser:
 
     @staticmethod
     def _conv_str_to_color(string: str, nodename: str) -> Color:
-        """Convert any single word to a Color (unknown names are gray)."""
+        """Convert any single word to a Color (unknown names are grey)."""
         if not string or " " in string:
             raise ValueError(f"{nodename}: invalid color '{string}'")
-        return get_rgbcolor(string)
+        return get_color(string)
 
     @staticmethod
     def _conv_str_to_maxdrones(string: str, nodename: str) -> int:
@@ -292,7 +302,9 @@ class Parser:
                 f"{nodename} node: cannot convert '{string}' to int"
             ) from None
         if out <= 0:
-            raise ValueError(f"{nodename} node: max_drones must be positive")
+            raise ValueError(
+                f"{nodename} node: max_drones must be positive"
+            )
         return out
 
     @staticmethod

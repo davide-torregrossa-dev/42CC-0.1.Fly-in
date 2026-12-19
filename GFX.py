@@ -3,6 +3,9 @@
 import math
 import random
 import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 
@@ -24,6 +27,29 @@ def strip_png_trailing(path: str) -> None:
             f.write(data[:pos])
 
 
+@dataclass
+class BlitLayer:
+    """Sprite da disegnare in un Blit: frame `frame` dello spriteset
+    `key`, con (x, y) al centro."""
+
+    key: str
+    frame: int
+    x: float
+    y: float
+
+
+@dataclass
+class Blit:
+    """Un frame composto: canvas opaco width x height su cui si
+    disegnano i layer in ordine (con alpha). Si passa a
+    Visual.load_spriteset al posto di un Path."""
+
+    width: int
+    height: int
+    layers: list[BlitLayer] = field(default_factory=list)
+    background: int = 0xFF000000  # ARGB
+
+
 class Visual:
     def __init__(self) -> None:
         self.mlx: Any = None
@@ -31,28 +57,66 @@ class Visual:
         self.win: Any = None
         self.offset_x = 0
         self.offset_y = 0
+        self.win_w = 1920
+        self.win_h = 1080
+        self.snap = 4  # griglia pixel-art (px schermo); 1 = nessuno snap
         self.spritesets: dict[str, list[tuple[Any, int, int]]] = {}
 
     def load_spriteset(
-        self, key: str, framesfiles_paths: list[str]
+        self, key: str, sources: Sequence[str | Path | Blit]
     ) -> None:
+        """Crea uno spriteset. Ogni frame e' un Path (file png) oppure
+        un Blit (frame composto da spriteset gia' caricati)."""
         if key in self.spritesets:
             return
         frames: list[tuple[Any, int, int]] = []
         try:
-            for framefile in framesfiles_paths:
-                strip_png_trailing(framefile)
+            for src in sources:
+                if isinstance(src, Blit):
+                    frames.append(self._compose(src))
+                    continue
+                path = str(src)
+                strip_png_trailing(path)
                 img, w, h = self.mlx.mlx_png_file_to_image(
-                    self.mlx_ptr, framefile
+                    self.mlx_ptr, path
                 )
                 if not img:
-                    raise Exception(f"Can't load {framefile}")
+                    raise Exception(f"Can't load {path}")
                 frames.append((img, w, h))
         except Exception:
             for img, _, _ in frames:
                 self.mlx.mlx_destroy_image(self.mlx_ptr, img)
             raise
         self.spritesets[key] = frames
+
+    def _compose(self, blit: Blit) -> tuple[Any, int, int]:
+        """Rasterizza un Blit in una nuova immagine opaca."""
+        w, h = blit.width, blit.height
+        img = self.mlx.mlx_new_image(self.mlx_ptr, w, h)
+        try:
+            data, _, line, _ = self.mlx.mlx_get_data_addr(img)
+            px = blit.background.to_bytes(4, "little")
+            data[: line * h] = px * (line // 4 * h)
+            for layer in blit.layers:
+                src, sw, sh = self.spritesets[layer.key][layer.frame]
+                blit_alpha(
+                    img,
+                    w,
+                    h,
+                    src,
+                    sw,
+                    sh,
+                    self.snap_px(layer.x - sw / 2),
+                    self.snap_px(layer.y - sh / 2),
+                )
+        except Exception:
+            self.mlx.mlx_destroy_image(self.mlx_ptr, img)
+            raise
+        return img, w, h
+
+    def snap_px(self, v: float) -> int:
+        """Arrotonda una coordinata schermo alla griglia pixel-art."""
+        return round(v / self.snap) * self.snap
 
     def setup_mlx(self) -> None:
         from mlx import Mlx
@@ -61,7 +125,7 @@ class Visual:
 
         self.mlx_ptr = self.mlx.mlx_init()
         self.win = self.mlx.mlx_new_window(
-            self.mlx_ptr, 1920, 1080, "Amazing!"
+            self.mlx_ptr, self.win_w, self.win_h, "Amazing!"
         )
         if not self.mlx_ptr:
             raise RuntimeError("can't connect to the display")
@@ -69,15 +133,26 @@ class Visual:
             raise RuntimeError("can't create the window")
 
     def load_swapped_spriteset(
-        self, key: str, src_key: str, mapping: dict[int, int]
+        self,
+        key: str,
+        src_key: str,
+        mapping: dict[tuple[int, ...], tuple[int, ...]],
     ) -> None:
+        """Copia lo spriteset src_key sostituendo i colori di mapping.
+
+        mapping: {(r, g, b): (r, g, b)}; un colore puo' avere anche
+        l'alpha: (r, g, b, a). Senza alpha vale 255.
+        """
         if key in self.spritesets:
             return
+        argb = {
+            _rgba_to_argb(k): _rgba_to_argb(v) for k, v in mapping.items()
+        }
         frames: list[tuple[Any, int, int]] = []
         for img, w, h in self.spritesets[src_key]:
             new = self.mlx.mlx_new_image(self.mlx_ptr, w, h)
             _copy_rect(new, img, w, h)
-            swap_colors(new, mapping)
+            swap_colors(new, argb)
             frames.append((new, w, h))
         self.spritesets[key] = frames
 
@@ -100,11 +175,15 @@ visual = Visual()
 
 
 class SpriteContainer:
-    """Sprite animato. (x, y) e' il CENTRO dello sprite."""
+    """Sprite animato. (x, y) e' il CENTRO dello sprite.
+
+    key e' la chiave di uno spriteset gia' caricato (visual.spritesets).
+    """
 
     def __init__(
         self, key: str, x: float, y: float, fps: float = 6.0
     ) -> None:
+        self.key = key
         self.frames = visual.spritesets[key]
         self.x: float = float(x)
         self.y: float = float(y)
@@ -112,7 +191,6 @@ class SpriteContainer:
         self.fps = fps
         self.last_time: float | None = None
         self.dt = 0.0
-        self.key = key
 
     def update(self) -> None:
         """Aggiorna lo stato (una volta per frame)."""
@@ -162,8 +240,8 @@ class SpriteContainer:
             visual.mlx_ptr,
             visual.win,
             img,
-            round(self.x - w / 2) + visual.offset_x,
-            round(self.y - h / 2) + visual.offset_y,
+            visual.snap_px(self.x - w / 2) + visual.offset_x,
+            visual.snap_px(self.y - h / 2) + visual.offset_y,
         )
 
 
@@ -183,10 +261,10 @@ class DroneSpriteContainer(SpriteContainer):
         x: float,
         y: float,
         fps: float = 6.0,
-        stiffness: float = 12.0,
-        damping: float = 2.5,
-        radius: float = 50.0,
-        orbit_speed: float = 1.0,
+        stiffness: float = 20.0,
+        damping: float = 3.5,
+        radius: float = 25.0,
+        orbit_speed: float = 2.3,
         max_speed: float = 500.0,
     ) -> None:
         super().__init__(key, x, y, fps)
@@ -250,6 +328,60 @@ class DroneSpriteContainer(SpriteContainer):
 
         self.x += self.vx * dt
         self.y += self.vy * dt
+
+
+def _rgba_to_argb(color: tuple[int, ...]) -> int:
+    """(r, g, b) o (r, g, b, a) -> int 0xAARRGGBB (alpha 255 se manca)."""
+    if len(color) == 3:
+        r, g, b = color
+        a = 255
+    elif len(color) == 4:
+        r, g, b, a = color
+    else:
+        raise ValueError(f"colore non valido: {color!r}")
+    return (a << 24) | (r << 16) | (g << 8) | b
+
+
+def blit_alpha(
+    dst: Any,
+    dw: int,
+    dh: int,
+    src: Any,
+    sw: int,
+    sh: int,
+    x0: int,
+    y0: int,
+) -> None:
+    """Disegna src su dst con (x0, y0) in alto a sinistra, con alpha.
+
+    Il quarto byte del pixel e' l'alpha (0 trasparente, 255 opaco).
+    dst viene considerata opaca: il risultato ha alpha 255.
+    """
+    ddata, _, dline, _ = visual.mlx.mlx_get_data_addr(dst)
+    sdata, _, sline, _ = visual.mlx.mlx_get_data_addr(src)
+    d32 = ddata.cast("I")
+    s32 = sdata.cast("I")
+    dstride = dline // 4
+    sstride = sline // 4
+    cx0, cx1 = max(0, -x0), min(sw, dw - x0)
+    cy0, cy1 = max(0, -y0), min(sh, dh - y0)
+    for sy in range(cy0, cy1):
+        so = sy * sstride
+        do = (y0 + sy) * dstride + x0
+        for sx in range(cx0, cx1):
+            p = s32[so + sx]
+            a = p >> 24
+            if a == 255:
+                d32[do + sx] = p
+            elif a:
+                q = d32[do + sx]
+                inv = 255 - a
+                r = (
+                    ((p >> 16) & 255) * a + ((q >> 16) & 255) * inv
+                ) // 255
+                gr = (((p >> 8) & 255) * a + ((q >> 8) & 255) * inv) // 255
+                b = ((p & 255) * a + (q & 255) * inv) // 255
+                d32[do + sx] = 0xFF000000 | (r << 16) | (gr << 8) | b
 
 
 def _copy_rect(
